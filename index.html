@@ -9,19 +9,23 @@
   <script src="script.js"></script>
 </head>
 <body>
-  <!-- 右上ルールボタン -->
-  <button id="rule-btn" class="rule-button">📖 ルール説明</button>
+  
+  
   
   <div class="game-container">
     <!-- サイドパネル（ステータス表示） -->
     <aside class="panel">
-      <h1>終末盤戯</h1>
+      <div class="panel-head">
+        <h1>終末盤戯</h1>
+        <button id="rule-btn" class="rule-button">📖 ルール</button>
+      </div>
       
       <div class="status-box">
         <h3>ゲーム状態</h3>
         <p>手番: <span id="turn-display">黒 (先手)</span></p>
         <p>救世主効果: <span id="savior-status">未降臨</span></p>
         <p>信徒進化段階: <span id="evolution-status">信徒</span></p>
+        <button id="btn-result-reopen" class="btn-primary" hidden>結果を表示</button>
       </div>
 
       <div class="players-wrapper">
@@ -173,7 +177,7 @@
             <details class="piece-details">
               <summary class="piece-summary">【龍王】(1体 / 4pt)</summary>
               <div class="piece-card-content">
-                <p>縦4マス×横3列（前後4マス ＋ 左右1マス）移動・捕獲。</p>
+                <p>前後に最大4マス、左右に1マスずらせる（ずらした分も歩数に含む＝合計4マスまで）。駒は飛び越せない。</p>
                 <div class="mini-grid grid-9x9" data-piece="dragon"></div>
               </div>
             </details>
@@ -182,7 +186,7 @@
             <details class="piece-details">
               <summary class="piece-summary">【星喰い】(2体 / 4pt)</summary>
               <div class="piece-card-content">
-                <p>縦3行×横4マス（左右4マス ＋ 前後1マス）移動・捕獲。</p>
+                <p>左右に最大4マス、前後に1マスずらせる（ずらした分も歩数に含む＝合計4マスまで）。駒は飛び越せない。</p>
                 <div class="mini-grid grid-9x9" data-piece="stareater"></div>
               </div>
             </details>
@@ -232,6 +236,7 @@
   <div id="lobby-modal" class="modal" style="display: flex;">
     <div class="modal-content lobby-modal-content">
       <h2>終末盤戯 モード選択</h2>
+      <p id="lobby-message" class="lobby-message" role="alert" hidden></p>
       
       <div class="lobby-section">
         <h3>オフライン対戦</h3>
@@ -265,6 +270,16 @@
         <h3>対戦終了・離脱</h3>
         <button id="btn-delete-room" class="btn-danger">ゲーム終了 / ルーム消去</button>
       </div>
+    </div>
+  </div>
+  <div id="toast-layer" class="toast-layer" aria-live="polite"></div>
+
+  <div id="result-overlay" class="result-overlay" hidden>
+    <div class="result-card" role="dialog" aria-modal="true" aria-labelledby="result-title">
+      <h2 id="result-title"></h2>
+      <p id="result-reason"></p>
+      <button id="btn-result-close" class="btn-primary">盤面を見る</button>
+      <button id="btn-result-lobby" class="btn-success">ロビーに戻る</button>
     </div>
   </div>
 </body>

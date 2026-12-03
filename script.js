@@ -33,6 +33,78 @@ document.addEventListener("DOMContentLoaded", () => {
 
   let collapseLevel = 0;
 
+  // 結果・通知
+  let gameResult = null; // { winner: "black"|"white"|"draw", reason }
+  let pendingCollapses = 0;
+  let eventSeq = 0, seenSeq = 0, moveEvents = [];
+  const toastLayer = document.getElementById("toast-layer");
+
+  function showToast(kind, title, text, ms = 3500) {
+    const t = document.createElement("div");
+    t.className = `toast ${kind}`;
+    t.innerHTML = "<b></b><span></span>";
+    t.children[0].textContent = title;
+    t.children[1].textContent = text || "";
+    toastLayer.appendChild(t);
+    while (toastLayer.children.length > 3) toastLayer.firstChild.remove();
+    setTimeout(() => { t.classList.add("out"); setTimeout(() => t.remove(), 300); }, ms);
+  }
+
+  // 通知を表示し、相手側にも同期できるよう手ごとに記録する
+  function notify(kind, title, text) {
+    moveEvents.push({ seq: ++eventSeq, kind, title, text });
+    seenSeq = eventSeq;
+    showToast(kind, title, text, 5000);
+  }
+
+  function lobbyMsg(text) {
+    const e = document.getElementById("lobby-message");
+    e.innerText = text;
+    e.hidden = false;
+  }
+
+  function flash(cell) {
+    cell.classList.add("just-collapsed");
+    setTimeout(() => cell.classList.remove("just-collapsed"), 900);
+  }
+
+  function renderTurn() {
+    applyRotation();
+    const el = document.getElementById("turn-display");
+    if (gameResult) { el.innerText = "対局終了"; return; }
+    let t = currentTurn === "black" ? "黒 (先手)" : "白 (後手)";
+    if (myColor) t += currentTurn === myColor ? "・あなたの番" : "・相手の番";
+    el.innerText = t;
+  }
+
+  function showResult() {
+    const w = gameResult.winner;
+    document.getElementById("result-title").innerText =
+      w === "draw" ? "引き分け" : `${w === "black" ? "黒" : "白"}陣営の勝利`;
+    document.getElementById("result-reason").innerText = gameResult.reason;
+    document.getElementById("result-overlay").hidden = false;
+    document.getElementById("btn-result-reopen").hidden = false;
+    deselectAll();
+    renderTurn();
+  }
+
+  function finishGame(winner, reason) {
+    if (gameResult) return;
+    gameResult = { winner, reason };
+    showResult();
+  }
+
+  document.getElementById("btn-result-close").addEventListener("click", () => {
+    document.getElementById("result-overlay").hidden = true;
+  });
+  document.getElementById("btn-result-reopen").addEventListener("click", () => {
+    document.getElementById("result-overlay").hidden = false;
+  });
+  document.getElementById("btn-result-lobby").addEventListener("click", async () => {
+    await destroyRoomOnLeave();
+    location.reload();
+  });
+
   // モーダル処理
   const ruleBtn = document.getElementById("rule-btn");
   const ruleModal = document.getElementById("rule-modal");
@@ -68,14 +140,21 @@ document.addEventListener("DOMContentLoaded", () => {
 
   // 陣営に応じた盤面の回転状態を更新する関数
   function updateBoardRotation() {
-    if (!boardContainer) return;
-    // 先手（黒陣営）の場合は盤面を回転させる（オンライン対戦の黒陣営、またはオフライン）
-    if (myColor === "black" || myColor === null) {
-      boardContainer.classList.add("rotated");
-    } else {
-      boardContainer.classList.remove("rotated");
-    }
+    renderTurn();
   }
+
+  // 盤面の向き：オンラインは自分の陣営が下、オフラインのPC表示は手番の陣営が下、スマホは黒が下で固定
+  const pcQuery = window.matchMedia("(min-width: 821px)");
+  function applyRotation() {
+    if (!boardContainer) return;
+    let rotate;
+    if (myColor === null) rotate = pcQuery.matches ? currentTurn === "black" : true;
+    else rotate = myColor === "black";
+    boardContainer.classList.toggle("rotated", rotate);
+    // スマホのオフライン対戦：白の駒の文字は向かい側の白プレイヤー向きに反転
+    boardContainer.classList.toggle("flip-white", myColor === null && !pcQuery.matches);
+  }
+  pcQuery.addEventListener("change", applyRotation);
 
   // 初期状態ではオフライン想定（または未選択）のため黒視点として回転を反映
   updateBoardRotation();
@@ -147,11 +226,11 @@ document.addEventListener("DOMContentLoaded", () => {
         return (absR === 2 && absC === 2) ? "yellow" : null;
 
       case "dragon":
-        if (absR <= 4 && absC <= 1 && !(dr === 0 && dc === 0)) return "yellow";
+        if (absR <= 4 && absC <= 1 && absR + absC <= 4 && !(dr === 0 && dc === 0)) return "yellow";
         return null;
 
       case "stareater":
-        if (absR <= 1 && absC <= 4 && !(dr === 0 && dc === 0)) return "yellow";
+        if (absR <= 1 && absC <= 4 && absR + absC <= 4 && !(dr === 0 && dc === 0)) return "yellow";
         return null;
 
       case "believer":
@@ -200,7 +279,8 @@ document.addEventListener("DOMContentLoaded", () => {
     backRowPieces.forEach(p => placePiece(0, p.col, p.label, "black", p.type));
     for (let col = 1; col <= 15; col++) placePiece(1, col, "信", "black", "believer");
 
-    backRowPieces.forEach(p => placePiece(16, p.col, p.label, "white", p.type));
+    // 白は黒を180度回転した配置（各自の手前から見て同じ並びになる）
+    backRowPieces.forEach(p => placePiece(16, 16 - p.col, p.label, "white", p.type));
     for (let col = 15; col >= 1; col--) placePiece(15, col, "信", "white", "believer");
   }
 
@@ -222,7 +302,9 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   function handleCellClick(cell) {
+    if (gameResult) return;
     if (myColor && currentTurn !== myColor) {
+      showToast("info", "相手の番です", "", 1200);
       return;
     }
 
@@ -330,37 +412,28 @@ document.addEventListener("DOMContentLoaded", () => {
       });
     };
 
-    // 龍王・星喰い専用の厳密な経路・遮蔽チェック関数
+    // 龍王・星喰い用：直線2区間（長い辺→1マスの辺、または1マスの辺→長い辺）の
+    // どちらかの経路が空いていれば到達可能。途中に駒・縮退マスがあると通れない。
+    const cellFree = (rr, cc) => {
+      const x = getCell(rr, cc);
+      return !!x && !x.classList.contains("collapsed") && !x.querySelector(".piece");
+    };
+    const pathClear = (path) => path.slice(0, -1).every(([pr, pc]) => cellFree(pr, pc));
+
     const directionalRaycastMoves = (baseMoves) => {
-      const maxDist = calcDist(4);
-
+      const limit = calcDist(4);
       baseMoves.forEach(([dr, dc]) => {
-        const absDr = Math.abs(dr);
-        const absDc = Math.abs(dc);
-        const maxOffset = Math.max(absDr, absDc);
+        // 横にずらした分も歩数に含める（縦4＋横1ではなく、合計4マスまで）
+        if (Math.abs(dr) + Math.abs(dc) > limit) return;
+        const sr = Math.sign(dr), sc = Math.sign(dc);
+        const pathA = [], pathB = [];
+        for (let k = 1; k <= Math.abs(dr); k++) pathA.push([r + sr * k, c]);
+        for (let k = 1; k <= Math.abs(dc); k++) pathA.push([r + dr, c + sc * k]);
+        for (let k = 1; k <= Math.abs(dc); k++) pathB.push([r, c + sc * k]);
+        for (let k = 1; k <= Math.abs(dr); k++) pathB.push([r + sr * k, c + dc]);
 
-        if (maxOffset > maxDist) return;
-
-        const stepR = Math.sign(dr);
-        const stepC = Math.sign(dc);
-
-        // 途中経路（1歩目から目的地の手前まで）に遮蔽物（他の駒や縮退マス）がないか確認
-        let pathBlocked = false;
-        for (let s = 1; s < maxOffset; s++) {
-          const intermediateR = r + Math.round(stepR * (absDr * (s / maxOffset)));
-          const intermediateC = c + Math.round(stepC * (absDc * (s / maxOffset)));
-
-          const checkCell = getCell(intermediateR, intermediateC);
-          if (!checkCell || checkCell.classList.contains("collapsed") || checkCell.querySelector(".piece")) {
-            pathBlocked = true;
-            break;
-          }
-        }
-
-        if (!pathBlocked) {
-          const targetR = r + dr;
-          const targetC = c + dc;
-          checkTargetCell(targetR, targetC, color, true, true);
+        if (pathClear(pathA) || pathClear(pathB)) {
+          checkTargetCell(r + dr, c + dc, color, true, true);
         }
       });
     };
@@ -501,15 +574,8 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   function movePiece(fromCell, toCell) {
-    if (activeSavior && activeSavior.pendingCollapse) {
-      if (activeSavior.triggerTeam === currentTurn) {
-        alert("救世主消滅の次のターンになりました。【縮退】が発生します！");
-        triggerCollapse();
-        activeSavior = null;
-        document.getElementById("savior-status").innerText = "未降臨";
-      }
-    }
-
+    moveEvents = [];
+    pendingCollapses = 0;
     const piece = fromCell.querySelector(".piece");
     const targetPiece = toCell.querySelector(".piece");
 
@@ -520,13 +586,17 @@ document.addEventListener("DOMContentLoaded", () => {
 
     toCell.appendChild(piece);
 
-    if (activeSavior && activeSavior.team === currentTurn && !activeSavior.pendingCollapse) {
+    // 信徒系の撃破による縮退は、救世主降臨の判定と駒の移動が済んだ後にまとめて処理
+    while (pendingCollapses > 0 && !gameResult) { pendingCollapses--; triggerCollapse(); }
+    pendingCollapses = 0;
+
+    if (!gameResult && activeSavior && activeSavior.team === currentTurn && !activeSavior.pendingCollapse) {
       activeSavior.turnsLeft--;
 
       if (activeSavior.turnsLeft > 0) {
         document.getElementById("savior-status").innerText = `${activeSavior.team === "black" ? "黒" : "白"}降臨中 (残り${activeSavior.turnsLeft}ターン)`;
       } else {
-        alert("救世主の効果時間が終了しました！次の手番開始時に【縮退】が発生します！");
+        notify("savior", "救世主の効果が終了", "次の手番の開始時に【縮退】が発生します。");
         activeSavior.pendingCollapse = true;
         activeSavior.triggerTeam = currentTurn;
         document.getElementById("savior-status").innerText = "次ターン縮退予定";
@@ -534,8 +604,16 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     currentTurn = currentTurn === "black" ? "white" : "black";
-    document.getElementById("turn-display").innerText = currentTurn === "black" ? "黒 (先手)" : "白 (後手)";
 
+    // 救世主消滅の次の手番開始時に縮退（手の途中で駒が消えないよう、手番交代の直後に処理）
+    if (!gameResult && activeSavior && activeSavior.pendingCollapse && activeSavior.triggerTeam === currentTurn) {
+      notify("collapse", "【縮退】発生", "救世主が消滅し、盤面の外周が崩れ落ちました。");
+      triggerCollapse();
+      activeSavior = null;
+      document.getElementById("savior-status").innerText = "未降臨";
+    }
+
+    renderTurn();
     broadcastGameState();
   }
 
@@ -566,20 +644,20 @@ document.addEventListener("DOMContentLoaded", () => {
       if (pColor === "black") {
         blackBelieverDefeated++;
         if (blackBelieverDefeated % 2 === 0) {
-          alert(`黒陣営の信徒系列の駒が累計${blackBelieverDefeated}体撃破されました！【縮退】が発生します！`);
-          triggerCollapse();
+          notify("collapse", "【縮退】発生", `黒陣営の信徒系列の駒が累計${blackBelieverDefeated}体撃破されました。外周が崩れ落ちます。`);
+          pendingCollapses++;
         }
       } else if (pColor === "white") {
         whiteBelieverDefeated++;
         if (whiteBelieverDefeated % 2 === 0) {
-          alert(`白陣営の信徒系列の駒が累計${whiteBelieverDefeated}体撃破されました！【縮退】が発生します！`);
-          triggerCollapse();
+          notify("collapse", "【縮退】発生", `白陣営の信徒系列の駒が累計${whiteBelieverDefeated}体撃破されました。外周が崩れ落ちます。`);
+          pendingCollapses++;
         }
       }
     }
 
     if (pType === "demon_king") {
-      alert(`魔王が捕獲されました！${currentTurn === "black" ? "黒陣営" : "白陣営"}の勝利です！`);
+      finishGame(currentTurn, "相手の魔王を捕獲しました。");
     }
   }
 
@@ -601,8 +679,7 @@ document.addEventListener("DOMContentLoaded", () => {
         p.innerText = evoText.substring(0, 1);
       });
 
-      alert(`魂ポイントが20点以上に到達（計${totalPts}pt）！【救世主】が降臨しました！
-3ターンの間移動力1.5倍＆信徒が【${evoText}】に進化！`);
+      notify("savior", "【救世主】降臨", `魂ポイントが${totalPts}ptに到達。3ターンの間、移動力1.5倍＆信徒が【${evoText}】に進化！`);
     }
   }
 
@@ -618,12 +695,10 @@ document.addEventListener("DOMContentLoaded", () => {
           const cell = getCell(r, c);
           if (cell && !cell.classList.contains("collapsed")) {
             cell.classList.add("collapsed");
+            flash(cell);
 
             const piece = cell.querySelector(".piece");
             if (piece) {
-              if (piece.dataset.type === "demon_king") {
-                alert(`【縮退】により${piece.dataset.color === "black" ? "黒" : "白"}の魔王が消滅しました！ゲーム終了！`);
-              }
               cell.removeChild(piece);
             }
           }
@@ -631,6 +706,13 @@ document.addEventListener("DOMContentLoaded", () => {
       }
     }
     collapseLevel++;
+
+    // 縮退で魔王が消えた場合の決着判定
+    const kings = col => document.querySelectorAll(`.piece[data-type="demon_king"][data-color="${col}"]`).length;
+    const bk = kings("black"), wk = kings("white");
+    if (!bk && !wk) finishGame("draw", "縮退により両陣営の魔王が消滅しました。");
+    else if (!bk) finishGame("white", "縮退により黒の魔王が消滅しました。");
+    else if (!wk) finishGame("black", "縮退により白の魔王が消滅しました。");
   }
 
   // ----------------------------------------------------
@@ -670,6 +752,9 @@ document.addEventListener("DOMContentLoaded", () => {
       blackBelieverDefeated: blackBelieverDefeated,
       whiteBelieverDefeated: whiteBelieverDefeated,
       collapseLevel: collapseLevel,
+      gameResult: gameResult,
+      eventSeq: eventSeq,
+      events: moveEvents,
       board: boardState
     };
   }
@@ -690,8 +775,14 @@ document.addEventListener("DOMContentLoaded", () => {
     whiteBelieverDefeated = state.whiteBelieverDefeated || 0;
     collapseLevel = state.collapseLevel || 0;
 
+    // 相手の手で発生した通知・結果を反映
+    eventSeq = Math.max(eventSeq, state.eventSeq || 0);
+    (state.events || []).filter(e => e.seq > seenSeq).forEach(e => showToast(e.kind, e.title, e.text, 5000));
+    seenSeq = eventSeq;
+    if (state.gameResult && !gameResult) { gameResult = state.gameResult; showResult(); }
+
     // UIパネルの更新
-    document.getElementById("turn-display").innerText = currentTurn === "black" ? "黒 (先手)" : "白 (後手)";
+    renderTurn();
     document.getElementById("tp-black").innerText = blackSoulPoints;
     document.getElementById("gauge-black").style.width = Math.min(100, (blackSoulPoints % 20 / 20) * 100) + "%";
     document.getElementById("tp-white").innerText = whiteSoulPoints;
@@ -723,6 +814,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
           // 縮退状態の同期
           if (cellState.collapsed) {
+            if (!cell.classList.contains("collapsed")) flash(cell);
             cell.classList.add("collapsed");
           } else {
             cell.classList.remove("collapsed");
@@ -771,11 +863,11 @@ document.addEventListener("DOMContentLoaded", () => {
   // 1. ルーム作成 (先手: 黒 になる)
   if (createBtn) {
     createBtn.addEventListener("click", async () => {
-      if (!supabase2) return alert("Supabaseの初期化に失敗しています");
+      if (!supabase2) return lobbyMsg("Supabaseの初期化に失敗しています");
 
       const code = document.getElementById("create-room-code").value.trim();
       const pass = document.getElementById("create-room-pass").value.trim();
-      if (!code || !pass) return alert("部屋コードとパスワードを入力してください");
+      if (!code || !pass) return lobbyMsg("部屋コードとパスワードを入力してください");
 
       console.log(`[LOG] 部屋を作成中... コード: ${code}`);
 
@@ -795,7 +887,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
       if (error) {
         console.error("[LOG] 部屋の作成に失敗しました:", error);
-        alert("部屋の作成に失敗しました (重複している可能性があります)");
+        lobbyMsg("部屋の作成に失敗しました (重複している可能性があります)");
         return;
       }
 
@@ -804,7 +896,7 @@ document.addEventListener("DOMContentLoaded", () => {
       updateBoardRotation();
 
       console.log("[LOG] 部屋を作成しました:", data);
-      alert(`部屋を作成しました！\n部屋コード: ${data.room_code}\nあなたは【黒 (先手)】です。相手の入室を待っています...`);
+      showToast("info", "部屋を作成しました", `部屋コード: ${data.room_code} / あなたは【黒 (先手)】です。相手の入室を待っています。`, 6000);
       document.getElementById("lobby-modal").style.display = "none";
       subscribeToRoomUpdates(currentRoomId);
     });
@@ -813,11 +905,11 @@ document.addEventListener("DOMContentLoaded", () => {
   // 2. ルーム参加 (後手: 白 になる)
   if (joinBtn) {
     joinBtn.addEventListener("click", async () => {
-      if (!supabase2) return alert("Supabaseの初期化に失敗しています");
+      if (!supabase2) return lobbyMsg("Supabaseの初期化に失敗しています");
 
       const code = document.getElementById("join-room-code").value.trim();
       const pass = document.getElementById("join-room-pass").value.trim();
-      if (!code || !pass) return alert("部屋コードとパスワードを入力してください");
+      if (!code || !pass) return lobbyMsg("部屋コードとパスワードを入力してください");
 
       console.log(`[LOG] 部屋を検索中... コード: ${code}`);
 
@@ -830,13 +922,13 @@ document.addEventListener("DOMContentLoaded", () => {
 
       if (error || !data) {
         console.error("[LOG] 部屋の検索に失敗しました:", error);
-        alert("部屋が見つからないか、パスワードが間違っています");
+        lobbyMsg("部屋が見つからないか、パスワードが間違っています");
         return;
       }
 
       if (data.white_present) {
         console.warn("[LOG] 部屋が満員です");
-        alert("この部屋はすでに満員です");
+        lobbyMsg("この部屋はすでに満員です");
         return;
       }
 
@@ -850,7 +942,7 @@ document.addEventListener("DOMContentLoaded", () => {
       updateBoardRotation();
 
       console.log("[LOG] 部屋に参加しました:", data);
-      alert(`部屋に参加しました！あなたは【白 (後手)】です。`);
+      showToast("info", "部屋に参加しました", "あなたは【白 (後手)】です。", 4000);
       document.getElementById("lobby-modal").style.display = "none";
 
       applyGameState(data.game_state);
@@ -864,7 +956,6 @@ document.addEventListener("DOMContentLoaded", () => {
       if (currentRoomId && supabase2) {
         await supabase2.from('rooms').delete().eq('id', currentRoomId);
       }
-      alert("ルームを消去しました。");
       location.reload();
     });
   }
@@ -910,7 +1001,7 @@ document.addEventListener("DOMContentLoaded", () => {
         { event: 'DELETE', schema: 'public', table: 'rooms', filter: `id=eq.${roomId}` },
         (payload) => {
           console.log("[LOG] 部屋が削除されました:", payload);
-          alert("対戦相手がサイトを閉じた（または離脱した）ため、部屋を削除しました。");
+          lobbyMsg("対戦相手が離脱したため、ルームを削除しました。");
           leaveRoomAndReset();
         }
       )
