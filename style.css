@@ -80,6 +80,15 @@ body {
   padding-bottom: 10px;
 }
 
+.panel h1 a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.panel h1 a:hover {
+  text-decoration: underline;
+}
+
 .players-wrapper {
   display: flex;
   flex-direction: column;

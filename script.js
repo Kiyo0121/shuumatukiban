@@ -951,6 +951,20 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   }
 
+  // 4. タイトル：Ctrl(⌘)+クリックはリンク先を新しいタブで開く
+  //    通常クリックは部屋を削除して同じタブを再読み込み
+  const titleLink = document.getElementById("title-link");
+  if (titleLink) {
+    titleLink.addEventListener("click", async (e) => {
+      if (e.ctrlKey || e.metaKey) return; // 標準動作（新しいタブで開く）に任せる
+      e.preventDefault();
+      if (currentRoomId && supabase2) {
+        await supabase2.from('rooms').delete().eq('id', currentRoomId);
+      }
+      location.reload();
+    });
+  }
+
   // ----------------------------------------------------
   // Realtime リアルタイム同期 & 切断（サイト閉じ）検知ロジック
   // ----------------------------------------------------
