@@ -873,21 +873,20 @@ document.addEventListener("DOMContentLoaded", () => {
 
       const initialState = getInitialGameState();
 
-      const { data, error } = await supabase2
-        .from('rooms')
-        .insert([{
-          room_code: code,
-          password: pass,
-          game_state: initialState,
-          black_present: true,
-          white_present: false
-        }])
-        .select()
-        .single();
+      // パスワードはサーバー側でハッシュ化されて保存される
+      const { data, error } = await supabase2.rpc('create_room', {
+        p_code: code,
+        p_pass: pass,
+        p_state: initialState
+      });
 
-      if (error) {
+      if (error || !data) {
         console.error("[LOG] 部屋の作成に失敗しました:", error);
-        lobbyMsg("部屋の作成に失敗しました (重複している可能性があります)");
+        if (error && error.code === '23505') {
+          lobbyMsg("その部屋コードはすでに使われています");
+        } else {
+          lobbyMsg("部屋の作成に失敗しました");
+        }
         return;
       }
 
@@ -911,31 +910,23 @@ document.addEventListener("DOMContentLoaded", () => {
       const pass = document.getElementById("join-room-pass").value.trim();
       if (!code || !pass) return lobbyMsg("部屋コードとパスワードを入力してください");
 
-      console.log(`[LOG] 部屋を検索中... コード: ${code}`);
+      console.log(`[LOG] 部屋に参加中... コード: ${code}`);
 
-      const { data, error } = await supabase2
-        .from('rooms')
-        .select('*')
-        .eq('room_code', code)
-        .eq('password', pass)
-        .single();
+      // パスワード照合・満員チェック・入室をサーバー側で一括処理
+      const { data, error } = await supabase2.rpc('join_room', {
+        p_code: code,
+        p_pass: pass
+      });
 
       if (error || !data) {
-        console.error("[LOG] 部屋の検索に失敗しました:", error);
-        lobbyMsg("部屋が見つからないか、パスワードが間違っています");
+        console.error("[LOG] 部屋への参加に失敗しました:", error);
+        if (error && error.message && error.message.includes('ROOM_FULL')) {
+          lobbyMsg("この部屋はすでに満員です");
+        } else {
+          lobbyMsg("部屋が見つからないか、パスワードが間違っています");
+        }
         return;
       }
-
-      if (data.white_present) {
-        console.warn("[LOG] 部屋が満員です");
-        lobbyMsg("この部屋はすでに満員です");
-        return;
-      }
-
-      await supabase2
-        .from('rooms')
-        .update({ white_present: true })
-        .eq('id', data.id);
 
       currentRoomId = data.id;
       myColor = "white";
@@ -1030,14 +1021,33 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   }
 
-  // ページが閉じる・リロードされる直前に部屋を削除
-  async function destroyRoomOnLeave() {
-    if (!currentRoomId || !supabase2) return;
-    await supabase2.from('rooms').delete().eq('id', currentRoomId);
+  // ページが閉じる・戻る・リロードされる直前に部屋を削除
+  // keepalive: true により、ページが閉じても送信が完了するまで通信が維持される
+  function destroyRoomOnLeave() {
+    if (!currentRoomId) return;
+    const id = currentRoomId;
+    currentRoomId = null; // 二重送信防止
+    try {
+      fetch(`${SUPABASE_URL}/rest/v1/rooms?id=eq.${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        headers: {
+          apikey: SUPABASE_ANON_KEY,
+          Authorization: `Bearer ${SUPABASE_ANON_KEY}`
+        },
+        keepalive: true
+      });
+    } catch (e) {
+      console.error("[LOG] 退出時の部屋削除に失敗:", e);
+    }
   }
 
   window.addEventListener('pagehide', destroyRoomOnLeave);
   window.addEventListener('beforeunload', destroyRoomOnLeave);
+
+  // 「戻る」「進む」でキャッシュから復元された場合は状態を作り直す
+  window.addEventListener('pageshow', (e) => {
+    if (e.persisted) location.reload();
+  });
 
   function leaveRoomAndReset() {
     currentRoomId = null;
